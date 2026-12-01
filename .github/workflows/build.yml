@@ -32,6 +32,15 @@ on:
       nxp_bsp_tag:
         description: "meta-imx release tag the build was made against"
         value: ${{ jobs.build.outputs.nxp_bsp_tag }}
+      yocto_codename:
+        description: "Yocto release codename declared by the layer (LAYERSERIES_COMPAT)"
+        value: ${{ jobs.build.outputs.yocto_codename }}
+      poky_ref:
+        description: "poky commit/tag actually checked out"
+        value: ${{ jobs.build.outputs.poky_ref }}
+      meta_hailo_ref:
+        description: "meta-hailo (PCIe accelerator layer) tag actually checked out"
+        value: ${{ jobs.build.outputs.meta_hailo_ref }}
 
 concurrency:
   group: imx8-${{ inputs.bsp }}-build
@@ -46,6 +55,9 @@ jobs:
       hailort_version: ${{ steps.artifacts.outputs.hailort_version }}
       tappas_version: ${{ steps.artifacts.outputs.tappas_version }}
       nxp_bsp_tag: ${{ steps.artifacts.outputs.nxp_bsp_tag }}
+      yocto_codename: ${{ steps.artifacts.outputs.yocto_codename }}
+      poky_ref: ${{ steps.artifacts.outputs.poky_ref }}
+      meta_hailo_ref: ${{ steps.artifacts.outputs.meta_hailo_ref }}
     env:
       BSP: /home/github/imx8-trial-${{ inputs.bsp }}
       LAYER: /home/github/imx8-trial-${{ inputs.bsp }}/sources-extra/meta-sysele-astrial-imx8
@@ -196,10 +208,17 @@ jobs:
           HAILORT_VER=$(awk '$1 == "hailortcli" { sub(/-r[0-9]+$/, "", $3); print $3; exit }' "$MANIFEST")
           TAPPAS_VER=$(awk '$1 == "tappas-apps" { sub(/-r[0-9]+$/, "", $3); print $3; exit }' "$MANIFEST")
           NXP_BSP_TAG=$(git -C "$BSP/sources/meta-imx" describe --tags 2>/dev/null || echo unknown)
+          YOCTO_CODENAME=$(sed -n 's/^LAYERSERIES_COMPAT_sysele-astrial-imx8 = "\(.*\)"$/\1/p' \
+            "$LAYER/conf/layer.conf")
+          POKY_REF=$(git -C "$BSP/sources/poky" describe --tags 2>/dev/null || echo unknown)
+          META_HAILO_REF=$(git -C "$BSP/sources-extra/meta-hailo" describe --tags 2>/dev/null || echo unknown)
           echo "kernel_version=$KERNEL_VER" >> "$GITHUB_OUTPUT"
           echo "hailort_version=$HAILORT_VER" >> "$GITHUB_OUTPUT"
           echo "tappas_version=$TAPPAS_VER" >> "$GITHUB_OUTPUT"
           echo "nxp_bsp_tag=$NXP_BSP_TAG" >> "$GITHUB_OUTPUT"
+          echo "yocto_codename=$YOCTO_CODENAME" >> "$GITHUB_OUTPUT"
+          echo "poky_ref=$POKY_REF" >> "$GITHUB_OUTPUT"
+          echo "meta_hailo_ref=$META_HAILO_REF" >> "$GITHUB_OUTPUT"
 
       - name: Upload image
         uses: actions/upload-artifact@v4

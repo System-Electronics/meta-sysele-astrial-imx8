@@ -180,6 +180,8 @@ jobs:
             ${{ needs.resolve.outputs.changelog }}
 
             **Stack:**
+            - Yocto: ${{ needs.build.outputs.yocto_codename }} (poky `${{ needs.build.outputs.poky_ref }}`)
+            - meta-hailo: `${{ needs.build.outputs.meta_hailo_ref }}`
             - NXP BSP: `${{ needs.build.outputs.nxp_bsp_tag }}`
             - Kernel: `${{ needs.build.outputs.kernel_version }}`
             - HailoRT: `${{ needs.build.outputs.hailort_version }}`
