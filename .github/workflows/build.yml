@@ -210,8 +210,8 @@ jobs:
           NXP_BSP_TAG=$(git -C "$BSP/sources/meta-imx" describe --tags 2>/dev/null || echo unknown)
           YOCTO_CODENAME=$(sed -n 's/^LAYERSERIES_COMPAT_sysele-astrial-imx8 = "\(.*\)"$/\1/p' \
             "$LAYER/conf/layer.conf")
-          POKY_REF=$(git -C "$BSP/sources/poky" describe --tags 2>/dev/null || echo unknown)
-          META_HAILO_REF=$(git -C "$BSP/sources-extra/meta-hailo" describe --tags 2>/dev/null || echo unknown)
+          POKY_REF=$(git -C "$BSP/sources/poky" describe --tags --always 2>/dev/null || echo unknown)
+          META_HAILO_REF=$(git -C "$BSP/sources-extra/meta-hailo" describe --tags --always 2>/dev/null || echo unknown)
           echo "kernel_version=$KERNEL_VER" >> "$GITHUB_OUTPUT"
           echo "hailort_version=$HAILORT_VER" >> "$GITHUB_OUTPUT"
           echo "tappas_version=$TAPPAS_VER" >> "$GITHUB_OUTPUT"
