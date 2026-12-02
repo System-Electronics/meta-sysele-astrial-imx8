@@ -13,6 +13,15 @@ on:
     # on the shared self-hosted runner.
     - cron: '0 2 2 * *'   # scarthgap
     - cron: '0 2 5 * *'   # kirkstone
+  workflow_dispatch:
+    inputs:
+      bsp:
+        description: "BSP to run the full validation + continuous prerelease for, on demand (same as this BSP's monthly schedule)."
+        type: choice
+        required: true
+        options:
+          - kirkstone
+          - scarthgap
 
 permissions:
   contents: read
@@ -28,21 +37,24 @@ jobs:
       - name: Resolve bsp, ref and machine scope for this trigger
         id: resolve
         # The branch names match the bsp names, so a push's own ref_name is
-        # both already; only a schedule has no ref_name and needs the cron to say which.
+        # both already; a schedule has no ref_name and needs the cron to say
+        # which; a manual dispatch says it directly via the bsp input.
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            if [ "${{ github.event.schedule }}" = "0 2 2 * *" ]; then
+          if [ "${{ github.event_name }}" = "push" ]; then
+            BSP="${{ github.ref_name }}"
+            # Push: fast build-health signal only, one machine, no publish.
+            MACHINES='["astrial-8gb-imx8mp"]'
+          else
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              BSP="${{ inputs.bsp }}"
+            elif [ "${{ github.event.schedule }}" = "0 2 2 * *" ]; then
               BSP=scarthgap
             else
               BSP=kirkstone
             fi
-            # Monthly schedule: full validation, every machine, published as
-            # this BSP's continuous prerelease.
+            # Schedule or manual dispatch: full validation, every machine,
+            # published as this BSP's continuous prerelease.
             MACHINES='["astrial-2gb-imx8mp","astrial-4gb-imx8mp","astrial-8gb-imx8mp"]'
-          else
-            BSP="${{ github.ref_name }}"
-            # Push: fast build-health signal only, one machine, no publish.
-            MACHINES='["astrial-8gb-imx8mp"]'
           fi
           echo "bsp=$BSP" >> "$GITHUB_OUTPUT"
           echo "ref=$BSP" >> "$GITHUB_OUTPUT"
@@ -59,15 +71,15 @@ jobs:
       bsp: ${{ needs.resolve.outputs.bsp }}
       machine: ${{ matrix.machine }}
       ref: ${{ needs.resolve.outputs.ref }}
-      # The schedule is the only trigger that runs unattended and without
-      # review, so it's the one that must catch a CVE regression on its own.
-      # Kirkstone's cve-check is still not wired up (see build.yml), so this
-      # only has a practical effect on scarthgap for now.
-      sbom: ${{ github.event_name == 'schedule' && 'standard' || 'none' }}
+      # Standard SBOM/CVE for a full validation run (schedule or manual
+      # dispatch), nothing for the lightweight push canary. Kirkstone's
+      # cve-check is still not wired up (see build.yml), so this only has a
+      # practical effect on scarthgap for now.
+      sbom: ${{ github.event_name != 'push' && 'standard' || 'none' }}
 
   publish:
     needs: [resolve, build]
-    if: github.event_name == 'schedule'
+    if: github.event_name != 'push'
     uses: ./.github/workflows/publish.yml
     permissions:
       contents: write
