@@ -41,6 +41,9 @@ on:
       meta_hailo_ref:
         description: "meta-hailo (PCIe accelerator layer) tag actually checked out"
         value: ${{ jobs.build.outputs.meta_hailo_ref }}
+      sha:
+        description: "Commit of meta-sysele-astrial-imx8 actually checked out and built"
+        value: ${{ jobs.build.outputs.sha }}
 
 concurrency:
   group: imx8-${{ inputs.bsp }}-build
@@ -58,6 +61,7 @@ jobs:
       yocto_codename: ${{ steps.artifacts.outputs.yocto_codename }}
       poky_ref: ${{ steps.artifacts.outputs.poky_ref }}
       meta_hailo_ref: ${{ steps.artifacts.outputs.meta_hailo_ref }}
+      sha: ${{ steps.sync.outputs.sha }}
     env:
       BSP: /home/github/imx8-trial-${{ inputs.bsp }}
       LAYER: /home/github/imx8-trial-${{ inputs.bsp }}/sources-extra/meta-sysele-astrial-imx8
@@ -65,12 +69,18 @@ jobs:
       DISTRO: fsl-imx-xwayland
     steps:
       - name: Sync meta-sysele-astrial-imx8 to the requested ref
+        id: sync
         run: |
           cd "$LAYER"
           git fetch system "${{ inputs.ref }}"
           git clean -fdx
           git checkout --detach FETCH_HEAD
-          echo "Checked out: $(git rev-parse HEAD) ($(git log -1 --oneline))"
+          SHA=$(git rev-parse HEAD)
+          echo "Checked out: $SHA ($(git log -1 --oneline))"
+          # Not always github.sha: a schedule run builds whichever BSP the
+          # cron entry maps to, which may not be the repo's default branch
+          # that triggered it.
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
 
       - name: Set MACHINE, SBOM and CVE-check level
         run: |
