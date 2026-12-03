@@ -8,10 +8,20 @@ on:
       - kirkstone
       - scarthgap
   schedule:
-    # Canary builds, staggered so scarthgap and kirkstone never land on the
-    # same night on the shared self-hosted runner.
-    - cron: '0 2 2,16 * *'   # scarthgap
-    - cron: '0 2 5,19 * *'   # kirkstone
+    # Full validation (all machines) + continuous prerelease, once a month per
+    # BSP, staggered so scarthgap and kirkstone never land on the same night
+    # on the shared self-hosted runner.
+    - cron: '0 2 2 * *'   # scarthgap
+    - cron: '0 2 5 * *'   # kirkstone
+  workflow_dispatch:
+    inputs:
+      bsp:
+        description: "BSP to run the full validation + continuous prerelease for, on demand (same as this BSP's monthly schedule)."
+        type: choice
+        required: true
+        options:
+          - kirkstone
+          - scarthgap
 
 permissions:
   contents: read
@@ -22,33 +32,66 @@ jobs:
     outputs:
       bsp: ${{ steps.resolve.outputs.bsp }}
       ref: ${{ steps.resolve.outputs.ref }}
+      machines: ${{ steps.resolve.outputs.machines }}
     steps:
-      - name: Resolve bsp and ref for this trigger
+      - name: Resolve bsp, ref and machine scope for this trigger
         id: resolve
         # The branch names match the bsp names, so a push's own ref_name is
-        # both already; only a schedule has no ref_name and needs the cron to say which.
+        # both already; a schedule has no ref_name and needs the cron to say
+        # which; a manual dispatch says it directly via the bsp input.
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            if [ "${{ github.event.schedule }}" = "0 2 2,16 * *" ]; then
+          if [ "${{ github.event_name }}" = "push" ]; then
+            BSP="${{ github.ref_name }}"
+            # Push: fast build-health signal only, one machine, no publish.
+            MACHINES='["astrial-8gb-imx8mp"]'
+          else
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              BSP="${{ inputs.bsp }}"
+            elif [ "${{ github.event.schedule }}" = "0 2 2 * *" ]; then
               BSP=scarthgap
             else
               BSP=kirkstone
             fi
-          else
-            BSP="${{ github.ref_name }}"
+            # Schedule or manual dispatch: full validation, every machine,
+            # published as this BSP's continuous prerelease.
+            MACHINES='["astrial-2gb-imx8mp","astrial-4gb-imx8mp","astrial-8gb-imx8mp"]'
           fi
           echo "bsp=$BSP" >> "$GITHUB_OUTPUT"
           echo "ref=$BSP" >> "$GITHUB_OUTPUT"
+          echo "machines=$MACHINES" >> "$GITHUB_OUTPUT"
 
   build:
     needs: resolve
+    strategy:
+      max-parallel: 1
+      matrix:
+        machine: ${{ fromJSON(needs.resolve.outputs.machines) }}
     uses: ./.github/workflows/build.yml
     with:
       bsp: ${{ needs.resolve.outputs.bsp }}
-      machine: astrial-8gb-imx8mp
+      machine: ${{ matrix.machine }}
       ref: ${{ needs.resolve.outputs.ref }}
-      # The canary is the only one of the two triggers that runs unattended and
-      # without review, so it's the one that must catch a CVE regression on its
-      # own. Kirkstone's cve-check is still not wired up (see build.yml), so this
-      # only has a practical effect on scarthgap for now.
-      sbom: ${{ github.event_name == 'schedule' && 'standard' || 'none' }}
+      # Standard SBOM/CVE for a full validation run (schedule or manual
+      # dispatch), nothing for the lightweight push canary. Kirkstone's
+      # cve-check is still not wired up (see build.yml), so this only has a
+      # practical effect on scarthgap for now.
+      sbom: ${{ github.event_name != 'push' && 'standard' || 'none' }}
+
+  publish:
+    needs: [resolve, build]
+    if: github.event_name != 'push'
+    uses: ./.github/workflows/publish.yml
+    permissions:
+      contents: write
+    with:
+      release: continuous
+      bsp: ${{ needs.resolve.outputs.bsp }}
+      sha: ${{ needs.build.outputs.sha }}
+      yocto_codename: ${{ needs.build.outputs.yocto_codename }}
+      poky_ref: ${{ needs.build.outputs.poky_ref }}
+      meta_hailo_ref: ${{ needs.build.outputs.meta_hailo_ref }}
+      nxp_bsp_tag: ${{ needs.build.outputs.nxp_bsp_tag }}
+      kernel_version: ${{ needs.build.outputs.kernel_version }}
+      hailort_version: ${{ needs.build.outputs.hailort_version }}
+      tappas_version: ${{ needs.build.outputs.tappas_version }}
+    secrets: inherit

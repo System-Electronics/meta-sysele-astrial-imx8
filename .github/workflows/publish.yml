@@ -1,0 +1,242 @@
+name: iMX8 - publish
+
+# Packages a build.yml matrix run's artifacts into a GitHub Release. Two
+# channels, sharing the same packaging: continuous overwrites this BSP's
+# own "continuous-<bsp>" prerelease (two BSPs share this repo, so each gets
+# its own tag; same URL for the latest build of that BSP, no accumulation);
+# tagged publishes a real release on the tag that triggered the workflow.
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: "continuous = overwrite this BSP's continuous prerelease; tagged = release on the tag."
+        type: string
+        required: true
+      bsp:
+        type: string
+        required: true
+      sha:
+        description: "Commit actually built, from build.yml's own output: github.sha is wrong for a schedule-triggered build of the non-default BSP."
+        type: string
+        required: true
+      changelog:
+        description: "Changelog text for a tagged release body, read from the annotated tag's message."
+        type: string
+        required: false
+        default: ''
+      yocto_codename:
+        type: string
+        required: true
+      poky_ref:
+        type: string
+        required: true
+      meta_hailo_ref:
+        type: string
+        required: true
+      nxp_bsp_tag:
+        type: string
+        required: true
+      kernel_version:
+        type: string
+        required: true
+      hailort_version:
+        type: string
+        required: true
+      tappas_version:
+        type: string
+        required: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Download image artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: imx8-${{ inputs.bsp }}-*-image
+          path: release-files
+          merge-multiple: true
+
+      - name: Download SBOM artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: imx8-${{ inputs.bsp }}-*-sbom
+          path: release-files
+          merge-multiple: true
+        continue-on-error: true
+
+      - name: Download CVE report artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: imx8-${{ inputs.bsp }}-*-cve
+          path: release-files
+          merge-multiple: true
+        continue-on-error: true
+
+      - name: Determine the release tag, title and filename suffix
+        id: meta
+        run: |
+          if [ "${{ inputs.release }}" = "tagged" ]; then
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+            echo "filename_suffix=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+            echo "title=Astrial iMX8 ${{ inputs.bsp }} ${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          else
+            # One tag per BSP: both share this repo, so a single "continuous"
+            # tag could not tell them apart.
+            echo "tag=continuous-${{ inputs.bsp }}" >> "$GITHUB_OUTPUT"
+            echo "filename_suffix=continuous" >> "$GITHUB_OUTPUT"
+            echo "title=Continuous build of iMX8 ${{ inputs.bsp }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Package per machine, with external checksums
+        # One package for the image+bootloader, one for SBOM+CVE, per machine: whoever
+        # wants only the CVE report for an audit doesn't pull three sets of binaries to
+        # get it, and whoever flashes a board doesn't pull SPDX files for it. The
+        # checksum covers the whole package, not each member, and lives next to it as
+        # its own file: putting it inside the archive it describes would change that
+        # archive after the checksum was already taken.
+        id: contents
+        run: |
+          set -euo pipefail
+          mkdir -p packages
+          SUFFIX="${{ steps.meta.outputs.filename_suffix }}"
+          BSP="${{ inputs.bsp }}"
+          : > /tmp/contents.md
+
+          for MACHINE in astrial-2gb-imx8mp astrial-4gb-imx8mp astrial-8gb-imx8mp; do
+            IMAGE_PKG="astrial-imx8-${BSP}-${SUFFIX}-${MACHINE}-image.tar.gz"
+            SBOM_PKG="astrial-imx8-${BSP}-${SUFFIX}-${MACHINE}-sbom-cve.tar.gz"
+
+            cd release-files
+            shopt -s nullglob
+            IMAGE_FILES=(
+              system-astrial-image-"$MACHINE"*.wic.zst
+              system-astrial-image-"$MACHINE"*.wic.bmap
+              "imx-boot-$MACHINE-sd.bin-flash_evk"
+            )
+            SBOM_FILES=(
+              system-astrial-image-"$MACHINE"*-build.spdx.json
+              system-astrial-image-"$MACHINE"*-deployed.spdx.json
+              "system-astrial-image-$MACHINE-cve-summary.json"
+              "system-astrial-image-$MACHINE-cve-summary.txt"
+            )
+            PRESENT_IMAGE=(); for f in "${IMAGE_FILES[@]}"; do [ -e "$f" ] && PRESENT_IMAGE+=("$f"); done
+            PRESENT_SBOM=(); for f in "${SBOM_FILES[@]}"; do [ -e "$f" ] && PRESENT_SBOM+=("$f"); done
+
+            if [ "${#PRESENT_IMAGE[@]}" -eq 0 ]; then
+              echo "::error::No image files found for $MACHINE" >&2
+              exit 1
+            fi
+            # Insert the suffix right before each file's own extension (its
+            # first dot), so extracting several versions into the same
+            # folder no longer collides their members into one filename.
+            TRANSFORM="s/^\([^.]*\)\./\1-${SUFFIX}./"
+            tar --transform="$TRANSFORM" -czf "../packages/$IMAGE_PKG" "${PRESENT_IMAGE[@]}"
+            echo "- \`$IMAGE_PKG\` (+ \`.md5\`): $MACHINE SD card image (write with \`bmaptool copy\`) and eMMC bootloader for \`uuu\`" >> /tmp/contents.md
+
+            if [ "${#PRESENT_SBOM[@]}" -gt 0 ]; then
+              tar --transform="$TRANSFORM" -czf "../packages/$SBOM_PKG" "${PRESENT_SBOM[@]}"
+              echo "- \`$SBOM_PKG\` (+ \`.md5\`): $MACHINE SBOM (build + deployed, SPDX 2.2) and CVE report" >> /tmp/contents.md
+            fi
+            cd ..
+          done
+
+          cd packages
+          for f in *.tar.gz; do
+            md5sum "$f" > "$f.md5"
+          done
+          ls -lh
+          cd ..
+
+          {
+            echo "list<<CONTENTS_EOF"
+            cat /tmp/contents.md
+            echo "CONTENTS_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Remove stale release assets from an earlier naming scheme
+        # softprops/action-gh-release only adds or replaces an asset with the
+        # exact same name: a file this job no longer produces (a dropped
+        # machine, a past rename) would otherwise stay attached forever,
+        # especially on a continuous tag that is never deleted and recreated.
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          KEEP=$(cd packages && ls -1 | tr '\n' ' ')
+          gh api "repos/${{ github.repository }}/releases/tags/$TAG" --jq '.assets[].name' 2>/dev/null \
+            | while read -r NAME; do
+                case " $KEEP " in
+                  *" $NAME "*) ;;
+                  *) echo "Removing stale asset: $NAME"
+                     gh release delete-asset "$TAG" "$NAME" -R "${{ github.repository }}" -y ;;
+                esac
+              done || echo "No $TAG release yet, nothing to clean up."
+
+      - name: Publish the continuous prerelease for this BSP
+        if: inputs.release == 'continuous'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ inputs.sha }}
+          name: ${{ steps.meta.outputs.title }}
+          body: |
+            Latest automatic build of iMX8 `${{ inputs.bsp }}`. **Not a release.**
+
+            This one entry is rewritten on every monthly validation build, so the link never
+            changes and no tags accumulate. For a fixed version, take a `v*` release instead.
+
+            - Commit: ${{ inputs.sha }}
+
+            **Stack:**
+            - Yocto: ${{ inputs.yocto_codename }} (poky `${{ inputs.poky_ref }}`)
+            - meta-hailo: `${{ inputs.meta_hailo_ref }}`
+            - NXP BSP: `${{ inputs.nxp_bsp_tag }}`
+            - Kernel: `${{ inputs.kernel_version }}`
+            - HailoRT: `${{ inputs.hailort_version }}`
+            - TAPPAS-Core: `${{ inputs.tappas_version }}`
+
+            **Package Contents:**
+            ${{ steps.contents.outputs.list }}
+
+            Verify each package with: `md5sum -c <filename>.md5`
+          files: packages/*
+          prerelease: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the release for the pushed tag
+        if: inputs.release == 'tagged'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ inputs.sha }}
+          name: ${{ steps.meta.outputs.title }}
+          prerelease: ${{ contains(github.ref_name, '-rc') }}
+          body: |
+            ${{ inputs.changelog }}
+
+            **Stack:**
+            - Yocto: ${{ inputs.yocto_codename }} (poky `${{ inputs.poky_ref }}`)
+            - meta-hailo: `${{ inputs.meta_hailo_ref }}`
+            - NXP BSP: `${{ inputs.nxp_bsp_tag }}`
+            - Kernel: `${{ inputs.kernel_version }}`
+            - HailoRT: `${{ inputs.hailort_version }}`
+            - TAPPAS-Core: `${{ inputs.tappas_version }}`
+
+            **Build Information:**
+            - Commit: ${{ inputs.sha }}
+
+            **Package Contents:**
+            ${{ steps.contents.outputs.list }}
+
+            Verify each package with: `md5sum -c <filename>.md5`
+
+            NXP documentation and the Yocto SDK are distributed separately, not through this release.
+            Full flashing procedure: https://github.com/System-Electronics/astrial-howto
+          files: packages/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
