@@ -63,6 +63,7 @@ jobs:
   build:
     needs: resolve
     strategy:
+      fail-fast: false
       max-parallel: 1
       matrix:
         machine: ${{ fromJSON(needs.resolve.outputs.machines) }}
