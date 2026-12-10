@@ -5,7 +5,7 @@
 # change the NXP repo with the System Electronics custom one
 LINUX_IMX_SRC = "git://github.com/System-Electronics/linux-sysele-imx;protocol=https;branch=${SRCBRANCH}"
 SRCBRANCH = "lf-6.6.52-2.2.0-sysele"
-SRCREV = "43bfb260beee7fbe48078e78eee54a8bce3984a0"
+SRCREV = "647c7f32b44147ef771ec2ab6882cb5a547dd83f"
 
 # set local version
 LOCALVERSION = "-sysele"
