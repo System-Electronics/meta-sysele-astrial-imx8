@@ -12,6 +12,7 @@ KERNEL_DEVICETREE = " \
     system-electronics/${KERNEL_DEVICETREE_BASENAME}-dsi-rpi.dtb \
     system-electronics/${KERNEL_DEVICETREE_BASENAME}-dsi-waveshare.dtb \
     system-electronics/${KERNEL_DEVICETREE_BASENAME}-flexcan1-flexcan2.dtb \
+    system-electronics/${KERNEL_DEVICETREE_BASENAME}-arducam.dtb \
 "
 KERNEL_DEVICETREE_BASENAME = "imx8mp-astrial"
 

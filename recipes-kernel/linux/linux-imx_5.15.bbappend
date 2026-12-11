@@ -4,8 +4,8 @@
 
 # change the NXP repo with the System Electronics custom one
 KERNEL_SRC = "git://github.com/System-Electronics/linux-sysele-imx;protocol=https;branch=${SRCBRANCH}"
-SRCBRANCH = "lf-5.15.71-2.2.0-sysele"
-SRCREV = "3b18ce541918cea83e6db058890aa9f2f03926ed"
+SRCBRANCH = "feat/arducam-pivariety-4lane"
+SRCREV = "f8b99a36e404dd393231dc79ecccb142fff655ed"
 
 # set local version
 LOCALVERSION = "-sysele"
